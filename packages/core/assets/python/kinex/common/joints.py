@@ -4,11 +4,25 @@ import math
 from pathlib import Path
 
 from kinex.common import urdf
-from kinex.common.geometry import flat, pose, slerp, vector
+from kinex.common.geometry import compose_rt, flat, pose, slerp, vector, xyzq_to_rt
 from kinex.common.kinematics import DEFAULTS, GOALS, Chain
-from kinex.common.urdf import joint_target
+from kinex.common.urdf import joint_target, joint_transform
 
 HOME_RECOVERY_TOLERANCE = math.radians(1)
+
+
+def link_origins(tree, positions):
+    """Each link's origin in the base frame at every movable joint's position: a {link: [x, y, z]} that lists a parent
+    before its children, whatever the URDF's order."""
+    frames, pending = {tree["base_link"]: xyzq_to_rt([0, 0, 0, 0, 0, 0, 1])}, list(tree["joints"])
+    while pending:
+        waiting = [joint for joint in pending if joint["parent"] not in frames]
+        if len(waiting) == len(pending):
+            raise ValueError("URDF joints form a loop")
+        for joint in [joint for joint in pending if joint["parent"] in frames]:
+            frames[joint["child"]] = compose_rt(frames[joint["parent"]], joint_transform(joint, positions.get(joint["name"], 0.0)))
+        pending = waiting
+    return {link: list(frame[1]) for link, frame in frames.items()}
 
 
 class JointModel:
@@ -43,6 +57,12 @@ class JointModel:
         """Link pose at commanded joint positions; mimic joints follow their sources."""
         q = joint_target(positions, self.joints, check_limits=False)
         return flat(self.chain(link).forward(urdf.positions(self.tree, dict(zip(self.names, q))))[0])
+
+    def origins(self, positions):
+        """Each link's origin at commanded joint positions in <device>/base, a {link: [x, y, z]} with a parent before its children;
+        mimic joints follow their sources."""
+        q = joint_target(positions, self.joints, check_limits=False)
+        return link_origins(self.tree, urdf.positions(self.tree, dict(zip(self.names, q))))
 
     def ik(self, target, seed, link=None, **options):
         """Commanded positions placing link at target, nearest the seed projected into limits.

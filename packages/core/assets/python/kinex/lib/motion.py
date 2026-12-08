@@ -1,4 +1,4 @@
-"""Synchronized rest-to-rest joint trajectories timed within velocity and acceleration limits, and straight tool paths, without device I/O.
+"""Synchronized rest-to-rest joint trajectories timed within velocity and acceleration limits, straight tool paths and keep-out checks, without device I/O.
 
 A program submits a plan through the device's declared command operation, waits on
 the world clock and verifies measured arrival.
@@ -155,3 +155,70 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
         result.append([a + s * (b - a) for a, b in zip(path[k - 1], path[k])])
     result[-1] = list(path[-1])
     return Trajectory(actions=np.array(result, dtype=float), duration_s=duration)
+
+
+def _entry(start, end, low, high):
+    """Where the segment from start to end enters the box low..high, as its fraction of the way; None when it stays out."""
+    enter, leave = 0.0, 1.0
+    for a, b, lo, hi in zip(start, end, low, high):
+        if a == b:
+            if not lo <= a <= hi:
+                return None
+            continue
+        near, far = sorted(((lo - a) / (b - a), (hi - a) / (b - a)))
+        enter, leave = max(enter, near), min(leave, far)
+        if enter > leave:
+            return None
+    return enter
+
+
+def keep_out(model, path, zones=None, base=None, margin=0.0):
+    """Where a planned path first enters a keep-out zone, or None when every link stays clear of every zone.
+
+    path is an array of positions, one row a sample, as trajectory().actions gives; put the start in front to
+    test the first step too. Every link of the model is followed from its parent's origin to its own, and a
+    segment that meets a zone counts, so make a zone cover what a link's body may reach. zones are {min, max}
+    boxes in metres: the workspace's (kinex.robot()) when omitted, in the world unless base, the device base's
+    pose there, is None. margin grows each zone by that distance. Returns {sample, link, zone, point_m} of the
+    first entry in path order, where zone is the zone's index and point_m where the link enters it.
+
+    Example: hit = lib.motion.keep_out(arm, [start, *plan.actions])
+    """
+    if number(margin, "margin") < 0:
+        raise ValueError("margin must be zero or positive")
+    if zones is None:
+        from kinex import robot
+        zones = robot()["safety"]["keep_out_zones"]
+    boxes = []
+    for zone in zones:
+        if not isinstance(zone, dict) or "min" not in zone or "max" not in zone:
+            raise ValueError("a keep-out zone is a box {min, max} of three metres each")
+        low, high = vector(zone["min"], 3, "zone min"), vector(zone["max"], 3, "zone max")
+        if any(a > b for a, b in zip(low, high)):
+            raise ValueError("a keep-out zone's min must not be above its max")
+        boxes.append(([a - margin for a in low], [b + margin for b in high]))
+    if not boxes:
+        return None
+    import numpy as np
+    rows = np.asarray(path, dtype=float)
+    if not rows.size:
+        return None
+    rows = np.atleast_2d(rows)
+    if rows.ndim != 2 or rows.shape[1] != len(model.joints) or not np.isfinite(rows).all():
+        raise ValueError("path needs one row of the model's joint positions a sample")
+    from kinex.values import pose
+    place = None if base is None else pose(base)
+    parent = {joint["child"]: joint["parent"] for joint in model.tree["joints"]}
+    for sample, row in enumerate(rows):
+        points = model.origins(list(row))
+        if place is not None:
+            points = {link: [float(v) for v in place.apply(point)] for link, point in points.items()}
+        for link, point in points.items():
+            if link not in parent:  # the base link stands still: only the links it carries are tested
+                continue
+            start = points[parent[link]]
+            for index, (low, high) in enumerate(boxes):
+                enters = _entry(start, point, low, high)
+                if enters is not None:
+                    return {"sample": sample, "link": link, "zone": index, "point_m": [float(a + enters * (b - a)) for a, b in zip(start, point)]}
+    return None

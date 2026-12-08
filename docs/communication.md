@@ -428,6 +428,14 @@ approaching, retracting and lifting: local IK solves each waypoint from the prev
 a jump between waypoints raises `IKError` with reason `discontinuity`, and the plan is
 timed by the same limits as `lib.motion.trajectory`.
 
+`lib.motion.keep_out(model, path)` says where a planned path first enters a
+keep-out zone, or `None` when every link stays clear: `{sample, link, zone,
+point_m}`, the first in path order. Every link is followed from its parent's
+origin to its own, so a zone should cover what a link's body may reach. The zones
+are the workspace's (`kinex.robot()`) unless given, in the world when `base`, the
+device base's pose there, is given, and `margin` grows each of them. A joint
+model's `origins(positions)` gives each link's origin in `<device>/base`.
+
 The runtime of each ROS domain keeps the domain's tf2 history. Use
 `await lib.frames.lookup_transform(target, source, stamp=None, timeout_s=5)`,
 which returns the pose of `source` in `target` as a `RigidTransform`: multiplying it

@@ -291,6 +291,9 @@ positions, encode and submit the plan through the declared command operation,
 such as a `JointTrajectory` on `joint_target`, wait on the world clock and
 verify arrival. For timestamped
 points, sample `i` (starting at 1) occurs at `i * plan.duration_s / len(plan.actions)`.
+`lib.motion.keep_out(model, [start, *plan.actions])` reports where the path first
+enters a keep-out zone of the workspace, link by link; see
+[frames and images](../../docs/communication.md#frames-and-images).
 
 ## Development
 

@@ -306,3 +306,79 @@ class PostureChangeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeepOutTests(unittest.TestCase):
+    """A slide that carries a post: the link's origin at (q, 0, 0) and the flange's 0.5 m above it."""
+    XML = """<robot name="arm"><link name="base_link"/><link name="link"/><link name="flange"/>
+  <joint name="flange_joint" type="fixed"><parent link="link"/><child link="flange"/><origin xyz="0 0 .5"/></joint>
+  <joint name="j" type="prismatic"><parent link="base_link"/><child link="link"/><axis xyz="1 0 0"/><limit lower="0" upper="1"/></joint>
+</robot>"""
+    AHEAD = {"min": [.4, -.1, -.1], "max": [.6, .1, .1]}
+
+    def setUp(self):
+        from kinex.common.joints import JointModel
+        from kinex.common.urdf import read_tree
+        self.arm = JointModel({"type": "joint", "model": {"tip_links": ["flange"]}, "resolved_model": read_tree(None, "base_link", self.XML)})
+
+    def test_origins_list_every_link_a_parent_before_its_children(self):
+        # The fixed joint comes first in the document and is still placed once its parent's is.
+        self.assertEqual(list(self.arm.origins([.3])), ["base_link", "link", "flange"])
+        self.assertEqual(self.arm.origins([.3]), {"base_link": [0, 0, 0], "link": [.3, 0, 0], "flange": [.3, 0, .5]})
+
+    def test_a_path_is_reported_where_a_link_first_enters_a_zone(self):
+        from kinex.lib.motion import keep_out
+        self.assertEqual(keep_out(self.arm, [[.2], [.5], [.8]], [self.AHEAD]),
+                         {"sample": 1, "link": "link", "zone": 0, "point_m": [.4, 0, 0]})
+        self.assertIsNone(keep_out(self.arm, [[.2], [.3]], [self.AHEAD]))
+        above = {"min": [-1, -1, .4], "max": [1, 1, .6]}
+        self.assertEqual(keep_out(self.arm, [[.5]], [above]), {"sample": 0, "link": "flange", "zone": 0, "point_m": [.5, 0, .4]})
+        self.assertEqual(keep_out(self.arm, [[.2], [.5]], [self.AHEAD, {"min": [-1, -1, -1], "max": [1, 1, -.5]}]),
+                         {"sample": 1, "link": "link", "zone": 0, "point_m": [.4, 0, 0]})
+
+    def test_a_link_counts_where_it_crosses_a_zone_however_coarse_the_samples(self):
+        from kinex.lib.motion import keep_out
+        thin = {"min": [.3, -.1, -.1], "max": [.45, .1, .1]}
+        # Neither sample lies in the zone; the segment between the base and the second one passes through it.
+        self.assertEqual(keep_out(self.arm, [[.2], [.6]], [thin]), {"sample": 1, "link": "link", "zone": 0, "point_m": [.3, 0, 0]})
+
+    def test_zones_are_in_the_world_when_the_base_is_given_and_grow_by_the_margin(self):
+        from kinex.lib.motion import keep_out
+        self.assertIsNone(keep_out(self.arm, [[.5]], [self.AHEAD], base=[10, 0, 0, 0, 0, 0, 1]))
+        shifted = {"min": [10.4, -.1, -.1], "max": [10.6, .1, .1]}
+        self.assertEqual(keep_out(self.arm, [[.5]], [shifted], base=[10, 0, 0, 0, 0, 0, 1]),
+                         {"sample": 0, "link": "link", "zone": 0, "point_m": [10.4, 0, 0]})
+        # A quarter turn about z carries the link from x to y.
+        turned = {"min": [-.1, .4, -.1], "max": [.1, .6, .1]}
+        hit = keep_out(self.arm, [[.5]], [turned], base=[0, 0, 0, 0, 0, 2 ** -.5, 2 ** -.5])
+        self.assertEqual((hit["link"], hit["zone"]), ("link", 0))
+        self.assertAlmostEqual(hit["point_m"][0], 0, places=12)
+        self.assertAlmostEqual(hit["point_m"][1], .4, places=12)
+        self.assertEqual(keep_out(self.arm, [[.31]], [self.AHEAD], margin=.1), {"sample": 0, "link": "link", "zone": 0, "point_m": [.3, 0, 0]})
+        self.assertIsNone(keep_out(self.arm, [[.29]], [self.AHEAD], margin=.1))
+
+    def test_the_workspace_zones_are_the_ones_checked_unless_others_are_given(self):
+        import kinex
+        from kinex.lib.motion import keep_out
+        original, kinex.robot = kinex.robot, lambda: {"safety": {"keep_out_zones": [self.AHEAD]}}
+        try:
+            self.assertEqual(keep_out(self.arm, [[.5]])["zone"], 0)
+            kinex.robot = lambda: {"safety": {"keep_out_zones": []}}
+            self.assertIsNone(keep_out(self.arm, [[.5]]))
+            self.assertIsNone(keep_out(self.arm, [[.5]], []))
+        finally:
+            kinex.robot = original
+
+    def test_what_cannot_be_checked_is_refused(self):
+        from kinex.lib.motion import keep_out
+        self.assertIsNone(keep_out(self.arm, [], [self.AHEAD]))
+        for options in ({"margin": -.1}, {"margin": math.nan}, {"margin": True}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                keep_out(self.arm, [[.5]], [self.AHEAD], **options)
+        for zones in ([{"min": [0, 0, 0], "max": [-1, 1, 1]}], [{"min": [0, 0], "max": [1, 1, 1]}], [{"min": [0, 0, math.nan], "max": [1, 1, 1]}],
+                      [{"min": [0, 0, 0]}], [[0, 0, 0, 1, 1, 1]]):
+            with self.subTest(zones=zones), self.assertRaises(ValueError):
+                keep_out(self.arm, [[.5]], zones)
+        for path in ([[.5, .1]], [[math.nan]], [["a"]]):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                keep_out(self.arm, path, [self.AHEAD])
