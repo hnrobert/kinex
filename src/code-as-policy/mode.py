@@ -6,7 +6,7 @@ from controller import Controller as Driver
 from driver import heading, running
 from evaluation import evaluation_job
 from jobs import cost, jobs_in
-from programs import PROGRAM, best, install as install_program, judged, manifests, publish, rank, runnable, score, score_text, verdict_text, versions
+from programs import PROGRAM, best, install as install_program, judged, manifests, paired, paired_text, publish, rank, runnable, score, score_text, verdict_text, versions
 from trial import trial_job
 
 NAME = "code-as-policy"
@@ -54,6 +54,8 @@ def status(campaign, layout):
                      + (f"; held-out seeds: {score_text(held)}" if held and held["judged"] else ""))
         lines += [f"    seed {seed} ({episode['id']}): {verdict_text(episode)}" for seed, episode in judged(evaluations, version, seeds).items()]
         lines += [f"    held-out seed {seed} ({episode['id']}): {verdict_text(episode)}" for seed, episode in judged(evaluations, version, holdout, True).items()]
+        if manifest.get("parent"):
+            lines.append(f"    {paired_text(paired(evaluations, version, manifest['parent'], seeds))}")
     lines.append("Trials:")
     for trial in trials:
         result, input = trial.result or {}, trial.input

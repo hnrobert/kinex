@@ -8,7 +8,10 @@ but P0 names the one its worker started from.
 How a program did is what the simulator said of the episodes it was run in by itself,
 one a seed. Programs are ranked by the episodes they pass (the task done without a
 collision), then those they succeed in, then the simulator's reward, then by fewer
-collisions, and last by the world time of their successful episodes."""
+collisions, and last by the world time of their successful episodes. A program is
+also compared with the one its worker started from, seed by seed: where the two
+differ, and whether there are enough seeds to say which is better."""
+import math
 from pathlib import Path
 
 import store
@@ -21,6 +24,8 @@ PARTS = ("programs", "lib", "skills", "memos")
 CODE = ("programs", "lib")
 # The note a worker finds of how the program it starts from did, which is the campaign's and not the program's.
 EVALUATIONS = "evaluations.md"
+# An exact one-sided test at this level tells two programs apart; the fewest seeds that do are six which differ one way and none the other.
+ALPHA = 0.025
 
 
 def versions(programs):
@@ -111,6 +116,29 @@ def best(programs, evaluations, seeds):
     return min([found for found in scores if found["judged"]], key=rank, default=None)
 
 
+def parent(programs, version):
+    """The program the workers that made `version` started from, or None for what the workspace had."""
+    return next((manifest["parent"] for manifest in manifests(programs) if manifest["version"] == version and manifest.get("parent")), None)
+
+
+def _tail(k, n):
+    """P(X >= k) for X binomial(n, 1/2), exactly."""
+    return sum(math.comb(n, i) for i in range(k, n + 1)) / 2 ** n if n else 1.0
+
+
+def paired(evaluations, program, against, seeds, holdout=False):
+    """How `program` did against `against` on the seeds both were judged: those only it passed and those only the other did,
+    and a verdict: better or worse where an exact test of those two counts says so, alike where they do not differ, else unsure."""
+    mine, theirs = judged(evaluations, program, seeds, holdout), judged(evaluations, against, seeds, holdout)
+    both = [seed for seed in mine if seed in theirs]
+    better = [seed for seed in both if passed(mine[seed]) and not passed(theirs[seed])]
+    worse = [seed for seed in both if passed(theirs[seed]) and not passed(mine[seed])]
+    differing = len(better) + len(worse)
+    verdict = (None if not both else "alike" if not differing else "better" if _tail(len(better), differing) < ALPHA
+               else "worse" if _tail(len(worse), differing) < ALPHA else "unsure")
+    return {"program": program, "against": against, "seeds": both, "better": better, "worse": worse, "verdict": verdict}
+
+
 def _seconds(value):
     return "-" if value is None else f"{value:.1f} s"
 
@@ -137,3 +165,18 @@ def score_text(found):
     partly = f" ({found['judged']} of {found['seeds']} seeds judged)" if found["judged"] < found["seeds"] else ""
     return (f"{found['passes']}/{found['seeds']} passed, {found['successes']} succeeded, {_count(found['collisions'], 'collision')}, "
             f"{_seconds(found['worldS'])} mean world time of the successes{partly}")
+
+
+def _only(word, seeds):
+    return f"{word} seed {seeds[0]}" if len(seeds) == 1 else f"{word} seeds {', '.join(map(str, seeds))}" if seeds else ""
+
+
+def paired_text(found):
+    """A program against another in a few words: where only it passes and where only the other does, and what the seeds support."""
+    name = f"{found['program']} against {found['against']}"
+    if not found["seeds"]:
+        return f"{name}: not run on a seed both were judged"
+    changed = ", ".join(filter(None, [_only("better on", found["better"]), _only("worse on", found["worse"])]))
+    stands = {"alike": "alike on each", "better": "better", "worse": "worse",
+              "unsure": "too few differing seeds to tell which is better"}[found["verdict"]]
+    return f"{name} on {_count(len(found['seeds']), 'seed')} both were judged: {changed + '; ' if changed else ''}{stands}"

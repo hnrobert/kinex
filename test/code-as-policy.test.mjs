@@ -103,6 +103,20 @@ test('programs are ranked by passes, then successes, reward, fewer collisions an
   assert.equal(await python(`programs.score_text(${score('P3')})`), '1/2 passed, 1 succeeded, 0 collisions, 3.0 s mean world time of the successes')
   assert.equal(await python(`programs.score_text(programs.score(${evaluations}, 'P2', [5], True))`), '0/1 passed, 1 succeeded, 2 collisions, 20.0 s mean world time of the successes')
   assert.equal(await python(`programs.score_text(${score('P4')})`), '0/2 passed, 0 succeeded, 0 collisions, - mean world time of the successes (0 of 2 seeds judged)')
+  // A program is compared with another seed by seed, and said better or worse only where the seeds can tell.
+  assert.equal(await python(`programs.paired_text(programs.paired(${evaluations}, 'P2', 'P1', [0, 1]))`),
+    'P2 against P1 on 2 seeds both were judged: better on seed 0; too few differing seeds to tell which is better')
+  assert.deepEqual(await python(`[programs.paired(${evaluations}, 'P1', 'P3', [0, 1])[key] for key in ('better', 'worse', 'verdict')]`), [[1], [0], 'unsure'])
+  assert.equal(await python(`programs.paired_text(programs.paired(${evaluations}, 'P1', 'P1', [0, 1]))`), 'P1 against P1 on 2 seeds both were judged: alike on each')
+  assert.equal(await python(`programs.paired_text(programs.paired(${evaluations}, 'P4', 'P1', [0, 1]))`), 'P4 against P1: not run on a seed both were judged')
+  const wins = (name, passed) => Array.from({ length: 8 }, (_, seed) => job(`w${seed}${name}`, name, seed, passed.includes(seed) ? done(5) : done(5, 0, false))).join(", ")
+  const against = (a, b) => `programs.paired_text(programs.paired([${wins('A', a)}, ${wins('B', b)}], 'A', 'B', [0, 1, 2, 3, 4, 5, 6, 7]))`
+  // Six seeds that differ one way and none the other are the fewest that tell; seven against one still do not.
+  assert.equal(await python(against([0, 1, 2, 3, 4, 5], [])), 'A against B on 8 seeds both were judged: better on seeds 0, 1, 2, 3, 4, 5; better')
+  assert.equal(await python(against([0, 1, 2, 3, 4], [])), 'A against B on 8 seeds both were judged: better on seeds 0, 1, 2, 3, 4; too few differing seeds to tell which is better')
+  assert.equal(await python(against([0, 1, 2, 3, 4, 5, 6], [7])), 'A against B on 8 seeds both were judged: better on seeds 0, 1, 2, 3, 4, 5, 6, worse on seed 7; too few differing seeds to tell which is better')
+  assert.equal(await python(against([], [0, 1, 2, 3, 4, 5])), 'A against B on 8 seeds both were judged: worse on seeds 0, 1, 2, 3, 4, 5; worse')
+  assert.equal(await python(against([0, 1], [0, 1])), 'A against B on 8 seeds both were judged: alike on each')
 })
 
 test('a campaign runs as a command: rounds of trials, every program run by itself on every seed, the best on the held-out seeds', { timeout: 300000 }, async t => {
@@ -124,7 +138,7 @@ test('a campaign runs as a command: rounds of trials, every program run by itsel
   const [bumping, clean] = [byMarks['SOLVED BUMP TIME=5'], byMarks['SOLVED TIME=8']]
   assert.ok(bumping && clean)
   // The program that touched nothing is the best, though the one that bumps is faster.
-  assert.ok(output.includes(`rounds done: the best program is ${clean} (2/2 passed, 2 succeeded, 0 collisions, 8.0 s mean world time of the successes; held-out seeds: 1/1 passed, 1 succeeded, 0 collisions, 8.0 s mean world time of the successes); 3 programs after 9 episodes`), output)
+  assert.ok(output.includes(`rounds done: the best program is ${clean} (2/2 passed, 2 succeeded, 0 collisions, 8.0 s mean world time of the successes; held-out seeds: 1/1 passed, 1 succeeded, 0 collisions, 8.0 s mean world time of the successes); ${clean} against P0: not run on a seed both were judged; 3 programs after 9 episodes`), output)
   assert.deepEqual((await json(path.join(kept, 'state.json'))).rounds, [{ round: 1, base: 'P0', seeds: [0, 1] }, { round: 2, base: clean, seeds: [1, 0] }])
   assert.match(output, /round 1 opened from P0: 2 workers on seeds 0, 1\n/)
   // Only workers ever asked the model: the loop is code, and a program is run with none.
@@ -179,6 +193,8 @@ test('a campaign runs as a command: rounds of trials, every program run by itsel
     assert.deepEqual(ranked, [clean, bumping, 'P0'])
     assert.ok(stdout.includes(`  ${clean} (from P0 by ${trials[1].id}): 2/2 passed, 2 succeeded, 0 collisions, 8.0 s mean world time of the successes; held-out seeds: 1/1 passed`), stdout)
     assert.match(stdout, /P0 \(what the workspace had\): not run: no program/)
+    // Each program says how it did against the one its worker started from, here one that cannot run.
+    assert.ok(stdout.includes(`    ${bumping} against P0: not run on a seed both were judged`), stdout)
     assert.match(stdout, new RegExp(`${trials[2].id}, round 2 worker 1 from ${clean} on seed 1: left the program as it was`))
     // A program installs into the workspace's .kinex, from any folder of the workspace.
     const installed = (await kinex(path.join(dir, 'sim-state'), 'install', bumping)).stdout
