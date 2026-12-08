@@ -470,6 +470,8 @@ repeats it while paused, so a paused world can be read without advancing it.
 Images stay as ROS payloads in Python. `lib.images.image_array` converts them for
 computation and `lib.images.save_image` writes one to a file, for example to pass
 to a model device. Pass an image to `finish(file=...)` to attach it for the model.
+`lib.images.sheet(images, labels=...)` tiles several into one PNG, each under its
+label, for the model to read many views or moments as one image.
 
 ## Native validation
 

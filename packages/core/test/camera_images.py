@@ -1,4 +1,4 @@
-"""Camera images convert ROS payloads and pair frames from topics."""
+"""Camera images convert ROS payloads, pair frames from topics and tile into sheets."""
 
 import asyncio
 import os
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
-from kinex.common.camera import array, frame, save
+from kinex.common.camera import array, frame, save, sheet
 from kinex.device import Device
 
 def message(encoding, values, bigendian=False, pad=0):
@@ -36,6 +36,52 @@ class CameraImages(unittest.TestCase):
                 np.testing.assert_array_equal(np.asarray(image), depth)
         finally:
             os.unlink(path)
+
+
+class Sheets(unittest.TestCase):
+    def pixels(self, path):
+        try:
+            with Image.open(path) as image:
+                return np.asarray(image)
+        finally:
+            os.unlink(path)
+
+    def colors(self, *values):
+        return [message("rgb8", np.broadcast_to(value, (4, 4, 3)).astype(np.uint8)) for value in values]
+
+    def test_sheet_tiles_images_in_order_under_their_labels(self):
+        red, green, blue = self.colors((200, 30, 30), (30, 200, 30), (30, 30, 200))
+        pixels = self.pixels(sheet([red, green, blue], labels=["front", "wrist", "depth"], columns=2, width=40, height=30))
+        # Two columns and two rows of a 22 px banner over a 30 px tile, 4 px apart.
+        self.assertEqual(pixels.shape, (108, 84, 3))
+        for y, x, color in ((37, 20, (200, 30, 30)), (37, 64, (30, 200, 30)), (93, 20, (30, 30, 200))):
+            np.testing.assert_array_equal(pixels[y, x], color)
+        np.testing.assert_array_equal(pixels[93, 64], (16, 18, 22))
+        np.testing.assert_array_equal(pixels[37, 2], (16, 18, 22))
+        np.testing.assert_array_equal(pixels[10, 39], (34, 37, 44))
+        self.assertGreater(pixels[:22, :40].max(), 150)
+
+    def test_sheet_stretches_depth_and_leaves_missing_samples_black(self):
+        def quadrant(meters):
+            return np.full((20, 20), meters, np.uint16)
+        depth = message("16UC1", np.block([[quadrant(0), quadrant(500)], [quadrant(1000), quadrant(1500)]]))
+        pixels = self.pixels(sheet([depth], width=40, height=40))
+        self.assertEqual(pixels.shape, (40, 40, 3))
+        for y, x, expected in ((10, 10, 0), (10, 30, 0), (30, 10, 127), (30, 30, 255)):
+            self.assertLessEqual(abs(int(pixels[y, x, 0]) - expected), 1, (y, x, pixels[y, x]))
+
+    def test_sheet_takes_arrays_and_files_and_refuses_what_it_cannot_show(self):
+        gray = np.full((6, 6), 90, np.uint8)
+        file = save(message("rgb8", np.full((6, 6, 3), (10, 200, 10), np.uint8)))
+        try:
+            pixels = self.pixels(sheet([gray, file], width=20, height=20))
+        finally:
+            os.unlink(file)
+        np.testing.assert_array_equal(pixels[10, 10], (90, 90, 90))
+        np.testing.assert_array_equal(pixels[10, 34], (10, 200, 10))
+        for refused in (lambda: sheet([]), lambda: sheet([gray], ["one", "two"]), lambda: sheet([gray.astype(float)]), lambda: sheet([gray], None, 0)):
+            with self.assertRaises(ValueError):
+                refused()
 
 
 def stamped(seconds):

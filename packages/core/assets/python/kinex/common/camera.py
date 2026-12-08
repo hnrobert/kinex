@@ -1,12 +1,15 @@
 """Camera projection from profile intrinsics, ROS image conversion and frame reads."""
 
 import asyncio
+import math
 import tempfile
+from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 ENCODINGS = {"rgb8": (np.uint8, 3), "bgr8": (np.uint8, 3), "mono8": (np.uint8, 1), "16UC1": (np.uint16, 1)}
+_SHEET_BACKGROUND, _SHEET_BANNER, _SHEET_TEXT, _SHEET_GAP = (16, 18, 22), (34, 37, 44), (235, 237, 242), 4
 
 
 def _pinhole(stream):
@@ -66,6 +69,65 @@ def save(message):
     with tempfile.NamedTemporaryFile(prefix="kinex-observation-", suffix=".png", delete=False) as file:
         Image.fromarray(array(message)).save(file, format="PNG")
     return file.name
+
+
+def _shown(image):
+    """An image for a sheet, HxWx3 uint8: a 16-bit image is stretched between its 1st and 99th percentile, missing samples black."""
+    if hasattr(image, "encoding"):
+        values = array(image)
+    elif isinstance(image, (str, Path)):
+        with Image.open(image) as source:
+            return np.asarray(source.convert("RGB"))
+    else:
+        values = np.asarray(image)
+    if values.dtype == np.uint16:
+        present = values[values > 0]
+        low, high = np.percentile(present, [1, 99]) if present.size else (0.0, 0.0)
+        gray = np.zeros(values.shape, np.uint8)
+        if high > low:
+            gray = np.clip((values - low) * (255 / (high - low)), 0, 255).astype(np.uint8)
+        elif present.size:
+            gray[:] = 127
+        gray[values == 0] = 0
+        values = np.stack((gray, gray, gray), axis=-1)
+    elif values.dtype == np.uint8 and values.ndim == 2:
+        values = np.stack((values, values, values), axis=-1)
+    if values.dtype != np.uint8 or values.ndim != 3 or values.shape[2] != 3 or not all(values.shape[:2]):
+        raise ValueError("a sheet shows 8-bit or 16-bit images, gray or RGB, with pixels")
+    return values
+
+
+def sheet(images, labels=None, columns=None, width=640, height=360):
+    """Several images as one labeled sheet: the Path of a temporary PNG.
+
+    images are image messages, image files or arrays as array() gives, in order, in as many rows as
+    columns take, the squarest layout by default. Each fills width x height with its aspect ratio
+    kept, under its label.
+    """
+    images = [_shown(image) for image in images]
+    if not images:
+        raise ValueError("a sheet shows at least one image")
+    if labels is not None and len(labels) != len(images):
+        raise ValueError("labels name every image of the sheet, in order")
+    columns = math.ceil(math.sqrt(len(images))) if columns is None else columns
+    if columns < 1 or width < 1 or height < 1:
+        raise ValueError("a sheet needs columns, a width and a height of at least one pixel")
+    rows, banner = -(-len(images) // columns), 22 if labels else 0
+    canvas = Image.new("RGB", (columns * width + (columns - 1) * _SHEET_GAP, rows * (banner + height) + (rows - 1) * _SHEET_GAP), _SHEET_BACKGROUND)
+    draw = ImageDraw.Draw(canvas)
+    font = ImageFont.load_default(size=14) if labels else None
+    for index, (values, label) in enumerate(zip(images, labels or [None] * len(images))):
+        x, y = (index % columns) * (width + _SHEET_GAP), (index // columns) * (banner + height + _SHEET_GAP)
+        tile = ImageOps.contain(Image.fromarray(values), (width, height), Image.Resampling.LANCZOS)
+        canvas.paste(tile, (x + (width - tile.width) // 2, y + banner + (height - tile.height) // 2))
+        if label is not None:
+            draw.rectangle((x, y, x + width - 1, y + banner - 1), fill=_SHEET_BANNER)
+            while label and draw.textlength(label, font=font) > width - 8:
+                label = label[:-2] + "…"
+            draw.text((x + 4, y + 4), label, fill=_SHEET_TEXT, font=font)
+    with tempfile.NamedTemporaryFile(prefix="kinex-sheet-", suffix=".png", delete=False) as file:
+        canvas.save(file, format="PNG")
+    return Path(file.name)
 
 
 async def frame(camera, *, timeout_s=None, eye=None):
