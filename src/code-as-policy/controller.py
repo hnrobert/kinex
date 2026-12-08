@@ -7,7 +7,7 @@ far. After the last round the best program is run on the held-out seeds, which c
 nothing, and the campaign ends."""
 from driver import Driver, episodes, running, scored
 from jobs import jobs_in, write_json
-from programs import best, manifests, runnable, score, score_text, versions
+from programs import best, manifests, paired, paired_text, parent, runnable, score, score_text, versions
 
 
 def practice_seed(seeds, round, worker):
@@ -69,9 +69,12 @@ class Controller(Driver):
             return None, soon
         if last:
             held = score(evaluations, first["program"], holdout, True) if first and holdout else None
-            found = (f"the best program is {first['program']} ({score_text(first)}{f'; held-out seeds: {score_text(held)}' if held else ''})" if first
-                     else "no program was run")
-            return f"rounds done: {found}; {self.summary(jobs)}", None
+            # The best program against the one its worker started from: the campaign's gain, where the seeds can show it.
+            against = parent(layout.programs, first["program"]) if first else None
+            compared = paired(evaluations, first["program"], against, seeds) if against else None
+            found = (f"the best program is {first['program']} ({score_text(first)}{f'; held-out seeds: {score_text(held)}' if held else ''})"
+                     if first else "no program was run")
+            return f"rounds done: {found}{f'; {paired_text(compared)}' if compared else ''}; {self.summary(jobs)}", None
         # The next round: its workers start from the best program, or from the newest while none has been run.
         number = len(state["rounds"]) + 1
         base = first["program"] if first else versions(layout.programs)[-1]

@@ -95,6 +95,12 @@ then the simulator's mean reward, then fewer collisions, and last the mean world
 time of the successful episodes. Of two equal programs the earlier one is the
 better.
 
+`status` also says how each program did against the one its worker started from,
+on the seeds both were judged: the seeds only it passes, those only the other
+does, and which is better where the seeds can tell. They tell from six seeds
+that differ one way and none the other; fewer leave the two indistinguishable,
+and the campaign chooses by rank as before.
+
 A job that leaves no verdict is not counted, and is tried again as a
 code-as-skill trial is: after a minute, then two, twice at most in one run of
 the driver. A round none of whose trials left a verdict ends the campaign as
