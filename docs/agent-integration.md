@@ -6,7 +6,8 @@ Tools declare input schemas. Contribution
 composition preserves permissions and recording attribution. Device templates own
 setup guidance only, and agents read device and operation descriptions from
 profiles; see [device contracts](devices.md#profiles).
-Workspace keep-out zones remain manifest data, outside robot context.
+Workspace keep-out zones remain manifest data, outside robot context; a program
+checks a planned path against them with `lib.motion.keep_out`.
 
 `exec` is a core tool alongside the `device` lifecycle tool. It runs a complete program,
 given as source or as a file, in a fresh process, returning the printed output and

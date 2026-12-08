@@ -52,6 +52,10 @@ class JointModelTests(unittest.TestCase):
         self.assert_pose(arm.fk([0, 0, .03], "right"), [1, -.03, 0, 0, 0, 0, 1])
         # Measured overshoot is never clamped for FK.
         self.assert_pose(arm.fk([0, 0, .05], "left"), [1, .05, 0, 0, 0, 0, 1])
+        origins = arm.origins([.3, -.4, .02])
+        self.assertEqual(list(origins), ["base_link", "upper", "flange", "tool", "left", "right"])
+        for link, origin in origins.items():  # the fingers' too, by their mimic joint
+            self.assertEqual(origin, list(arm.fk([.3, -.4, .02], link)[:3]))
 
     def test_ik_solves_the_tip_path_and_keeps_other_joints(self):
         arm = model()
