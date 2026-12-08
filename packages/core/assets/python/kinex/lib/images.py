@@ -1,13 +1,14 @@
-"""Current camera frames, camera geometry, pixel arrays and image files.
+"""Current camera frames, camera geometry, pixel arrays, image files and sheets.
 
 Images stay sensor_msgs/Image messages: pass one to finish(file=...) for the model to see
 it, or turn it into a NumPy array with image_array and parse it with NumPy or OpenCV
-(cv2), with camera_geometry mapping its pixels to rays.
+(cv2), with camera_geometry mapping its pixels to rays. sheet shows several in one image.
 """
 import numpy as np
 
 from kinex import device
 from kinex.common.camera import array, camera_stream, frame, project, rays, save, stereo
+from kinex.common.camera import sheet as compose_sheet
 from kinex.common.camera import stereo_frame as read_stereo
 
 
@@ -51,6 +52,18 @@ def save_image(image):
     Example: file = lib.images.save_image(image)
     """
     return save(image)
+
+
+def sheet(images, labels=None, columns=None, width=640, height=360):
+    """Several images as one sheet, a PNG file the model reads in place of them all.
+
+    images are image messages, image files or arrays as image_array gives, tiled in order under
+    their labels. A 16-bit image, depth for one, is stretched to its range. The Path goes to
+    finish(file=...) or subagent(show=...) as an image does.
+
+    Example: finish(file=lib.images.sheet([front, wrist], labels=["front", "wrist"]))
+    """
+    return compose_sheet(images, labels, columns, width, height)
 
 
 class CameraGeometry:
