@@ -380,6 +380,7 @@ test('core discovery and context contain robotics tools and packaged assets', as
   assert.ok(tools.some(tool => tool.name === 'device'))
   for (const name of ['shell', 'read', 'write', 'edit', 'todo', 'record', 'setup_plan']) assert.ok(!tools.some(tool => tool.name === name))
   assert.ok(await runtime.skills.load('setup-device'))
+  assert.match((await runtime.skills.load('manipulation'))?.content, /Seed IK with the measured positions/)
   assert.ok(tools.some(tool => tool.name === 'profile_write'))
   assert.ok((await runtime.devices.templates()).some(template => template.name === 'world'))
   assert.equal(typeof runtime.devices.unregister, 'function')

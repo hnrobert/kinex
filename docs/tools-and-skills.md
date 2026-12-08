@@ -243,13 +243,18 @@ library path however the code imports them. `kinex.host.flow` produces the
 chart as the `Flow` schema of `@kinex/core/lib/flow`; the page is the viewer asset
 with that data embedded.
 
-## Built-in skill
+## Built-in skills
 
 Core ships [setup-device](../packages/core/assets/builtin/skill/setup-device/SKILL.md).
 It guides the agent through selecting a device guide, provisioning a node,
 writing a profile and verifying the interface, including ROS dependencies and
-Kinex Python for ROS workspaces. It also supports node repair. The agent performs
-these steps through tools; loading the skill does not run them automatically.
+Kinex Python for ROS workspaces. It also supports node repair.
+
+Core also ships [manipulation](../packages/core/assets/builtin/skill/manipulation/SKILL.md),
+the procedure for moving an object with an arm: where a stage ends because the
+next action depends on an outcome, the height to grasp at, how the library times
+a move and what to measure before going on. The agent performs these steps
+through tools; loading a skill does not run them automatically.
 
 `@kinex/setup` adds the onboarding and calibration workflows, the `setup_plan` tool,
 the `kinex.lib.calibration` library that exec programs sample and solve with, and
